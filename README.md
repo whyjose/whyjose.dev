@@ -32,7 +32,7 @@ Browser  ──POST─▶  api.whyjose.dev            ──▶  openrouter.ai
 
 ```
 index.html      chat UI + client logic, theme toggle
-about.html      the human-written about page
+about.html      about page
 404.html        branded not-found page
 CNAME
 ```

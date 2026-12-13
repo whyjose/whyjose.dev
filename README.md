@@ -31,13 +31,15 @@ Browser  ──POST─▶  api.whyjose.dev            ──▶  openrouter.ai
 ### Files in this repo
 
 ```
-index.html      chat UI + client logic, theme toggle
+index.html      chat UI + client logic
 about.html      about page
 404.html        branded not-found page
+theme.js        light/dark theme, shared by all three pages
+robots.txt      keeps AI training crawlers out
 CNAME
 ```
 
-`worker.js` and `wrangler.toml` live in the private companion repo. Deploy is manual (`wrangler deploy`). No CI, on purpose, see below.
+`worker.js` and `wrangler.toml` live in the private companion repo. Deploy is manual (`wrangler deploy`). No CI, it's one file and I deploy it by hand.
 
 ---
 
@@ -59,7 +61,7 @@ CNAME
 | System prompt server-side | can't read or edit the persona from view-source |
 | Origin allowlist | stops browser-based cross-origin calls, not authentication, see below |
 | Per-IP rate limit (15/hour) | the real backstop against someone scripting my OpenRouter bill up |
-| Input caps | message capped at 500 chars, history trimmed to 10 turns, unknown fields dropped before anything hits the model |
+| Input caps | message capped at 500 chars, history trimmed to 10 turns, unknown fields dropped before anything hits the model. the page applies the same caps before sending |
 | Replies as `textContent` | no `innerHTML`, no `eval`, so a model can't inject markup into its own reply |
 | `X-Content-Type-Options: nosniff` | no MIME sniffing on Worker responses |
 | Client-side `AbortController` (28s) | `fetch` has no default timeout, so without this a stalled connection just hangs forever |

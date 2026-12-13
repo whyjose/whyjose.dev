@@ -699,7 +699,7 @@
 
 // ── CONFIG ────────────────────────────────────────────────────────────────────
 const PROXY_URL    = 'https://api.whyjose.dev';
-// Client-side ceiling. The Worker gives up on its model fallback chain at ~20s,
+// Client-side ceiling. The Worker gives up on its model fallback chain at 22s,
 // so this leaves it margin to answer while still capping the case where the
 // request never completes at the network level (fetch has no default timeout).
 const FETCH_TIMEOUT = 28_000;

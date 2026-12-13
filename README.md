@@ -19,6 +19,8 @@ Browser  ──POST─▶  api.whyjose.dev            ──▶  openrouter.ai
                      │ • reasoning-leak stripping   ◀── reply
                      ▼
                    JSON { reply }
+                     │
+                     └─▶ Discord webhook (in the background, after the reply)
 ```
 
 | Layer | Choice | Why |
@@ -60,8 +62,10 @@ CNAME
 | API key as a Worker secret | never in client JS, never in git. the one that actually matters |
 | System prompt server-side | can't read or edit the persona from view-source |
 | Origin allowlist | stops browser-based cross-origin calls, not authentication, see below |
-| Per-IP rate limit (15/hour) | the real backstop against someone scripting my OpenRouter bill up |
-| Input caps | message capped at 500 chars, history trimmed to 10 turns, unknown fields dropped before anything hits the model. the page applies the same caps before sending |
+| Per-IP rate limit (8/minute) | the real backstop against someone scripting my OpenRouter bill up. Cloudflare's rate-limiting binding, so it's shared per location instead of per isolate, but still approximate and not global |
+| Input caps | body capped at 32 KB, message at 500 chars, history trimmed to 10 turns, malformed history and unknown fields dropped before anything hits the model. the page applies the same caps before sending |
+| Secrets as Worker secrets | the OpenRouter key and the Discord webhook are both encrypted Worker secrets. never in git, never readable back from the dashboard |
+| No visitor text in logs | Worker logs are kept, so they only get one summary line per request: which model answered, how long, what failed |
 | Replies as `textContent` | no `innerHTML`, no `eval`, so a model can't inject markup into its own reply |
 | `X-Content-Type-Options: nosniff` | no MIME sniffing on Worker responses |
 | Client-side `AbortController` (28s) | `fetch` has no default timeout, so without this a stalled connection just hangs forever |
@@ -72,12 +76,13 @@ CNAME
 
 ## The model fallback chain
 
-18 models, paid ones first, free ones as the safety net. If one 429s, 5xxs, or times out, it moves to the next. User never sees a model-level error.
+10 models, paid ones first, free ones as the safety net (ending on `openrouter/free`, a router over whatever free models are up). If one 429s, 5xxs, times out or comes back empty, it moves to the next. User never sees a model-level error.
 
 Two things I had to fix so this didn't become its own problem:
 
-- **Auth errors stop the loop instead of grinding through it.** Every model uses the same key, so if OpenRouter returns a `401`, all 18 will. Used to just try the next one anyway. Pure wasted time, and it turns "my key expired" into a misleading "all models unavailable." Now it breaks on the first `401`/`403` and logs it as what it actually is.
-- **There's a time budget.** 18 models × 15s each is a ~4.5 minute worst case if things go badly. The loop now tracks how long it's been running and stops trying new models past 20s. Client gives up at 28s.
+- **Account errors stop the loop instead of grinding through it.** Every model uses the same key, so if OpenRouter returns a `401`, all of them will. Used to just try the next one anyway. Pure wasted time, and it turns "my key expired" into a misleading "all models unavailable." Now it breaks on the first `401`/`402`/`403` (bad key, no credits) and sends me an alert, because that one never fixes itself.
+- **There's a time budget.** 15s per model times the whole list is minutes if things go badly. The loop tracks how long it's been running, gives up at 22s, and won't start a model with under 3s left. Client gives up at 28s, so the Worker always answers first.
+- **Model IDs go stale.** At one point three models in the list didn't exist on OpenRouter anymore, so every fallback paid a dead round trip first. Now the IDs get checked against the catalog whenever the list changes.
 
 ---
 
@@ -86,6 +91,19 @@ Two things I had to fix so this didn't become its own problem:
 Some models leak their own thinking into the reply: `<think>` tags, "okay so the user is asking" type stuff. That gets stripped.
 
 Used to also strip anything starting with common words like "First" or "Note:", which occasionally ate a real reply that just happened to start that way, sometimes leaving nothing at all, which then got mistaken for a content-filter block downstream. Fixed to only match actual reasoning phrasing, and if stripping would empty the reply, it just keeps the original instead.
+
+Better than stripping it: not asking for it. A 2-3 sentence reply doesn't need the model to think first, so models that reason by default get `reasoning.effort: "none"` (Gemini can't switch it off, so `minimal`). Fewer tokens, and no more cases where the thinking eats the whole token budget and the actual reply comes back empty. One of the cheap models did exactly that in testing: 300 tokens of thinking, zero words of answer.
+
+---
+
+## Monitoring
+
+The Worker posts to a private Discord channel through a webhook, in the background so the visitor never waits on it:
+
+- each answered question with the reply, which model answered, how long it took, and a coarse location (city and country from Cloudflare, never the IP)
+- an alert when the chat is actually broken: every model failed, an OpenRouter key or credit problem, or an unexpected error. throttled so an outage is one ping, not one per visitor
+
+`/health` exists for uptime checks but nothing polls it yet. The alerts cover the chat breaking while people use it, not the Worker being down while nobody is.
 
 ---
 
